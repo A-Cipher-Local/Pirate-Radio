@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import asyncio
 import datetime
+import html
+import html
 import http.server
 import json
 import math
@@ -12,6 +14,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import wave
 
 PORT = int(os.environ.get("PORT", 8765))
@@ -25,8 +28,20 @@ CURRENT_BROADCAST = {
     "cipher_raw": "",
     "audio_file": "",
     "seq": 0,
-    "timestamp": ""
+    "timestamp": "",
+    "messages": [],
+    "listeners": 1
 }
+STATE_LOCK = threading.Lock()
+ACTIVE_CLIENTS = {}
+LAST_POST = {}
+MSG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "messages.json")
+try:
+    with open(MSG_FILE, "r", encoding="utf-8") as f:
+        MESSAGES = json.load(f)[-25:]
+except Exception:
+    MESSAGES = []
+CURRENT_BROADCAST["messages"] = MESSAGES
 
 CALLSIGNS = ["A-CIPHER-7325", "K-VOID-104.3", "THE MILL CREEK RELAY", "STATION 785", "OHIO VALLEY DEAD-DROP"]
 LOCATIONS = [
@@ -172,7 +187,8 @@ async def broadcast_loop():
             "transcript": display_text,
             "audio_file": f"/audio/seg_{seq}.mp3",
             "seq": seq,
-            "timestamp": datetime.datetime.now().strftime("%H:%M:%S")
+            "timestamp": datetime.datetime.now().strftime("%H:%M:%S"),
+            "messages": MESSAGES[-25:]
         })
         print(f"[{CURRENT_BROADCAST['timestamp']}] [{freq}] ({mode}) {display_text}")
         await asyncio.sleep(14)
@@ -196,7 +212,7 @@ HTML_PAGE = """<!DOCTYPE html>
 </head>
 <body>
 <div class="radio">
-  <div class="header"><span>NODE: A-CIPHER-LOCAL</span><span id="clock">--:--:--</span></div>
+  <div class="header"><span>NODE: A-CIPHER-LOCAL // RX: <b id="rx-count">1</b></span><span id="clock">--:--:--</span></div>
   <div class="dial">
     <div class="freq" id="freq">7325 kHz CIPHER</div>
     <div class="mode" id="mode">STANDBY</div>
@@ -205,8 +221,34 @@ HTML_PAGE = """<!DOCTYPE html>
   <button id="btn" onclick="startRadio()">[ POWER ON RECEIVER ]</button>
   <audio id="player"></audio>
 </div>
+  <div style="margin-top:18px;border-top:1px solid #1f5c2e;padding-top:14px;">
+    <div style="font-size:12px;color:#88cc99;margin-bottom:8px;letter-spacing:1px;">// INCOMING FIELD TRANSMISSIONS</div>
+    <form onsubmit="sendReply(event)" style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+      <input id="callsign" maxlength="20" placeholder="CALLSIGN" style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;width:110px;">
+      <input id="msg-input" maxlength="200" placeholder="Transmit reply or decoded key..." style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;flex:1;min-width:160px;">
+      <button type="submit" style="width:auto;padding:8px 14px;cursor:pointer;">TX</button>
+    </form>
+    <div id="msg-log" style="background:#050806;border:1px solid #1f5c2e;padding:10px;max-height:160px;overflow-y:auto;font-size:12px;">
+      <div style="color:#558866;">Power on receiver or transmit to sync log...</div>
+    </div>
+  </div>
 <script>
 let lastSeq = -1;
+let lastMsgSig = '';
+function rxChirp() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1750, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1150, ctx.currentTime + 0.09);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + 0.09);
+  } catch (e) {}
+}
 let powered = false;
 const player = document.getElementById('player');
 
@@ -222,6 +264,7 @@ async function poll() {
     const res = await fetch('/status');
     const data = await res.json();
     document.getElementById('clock').innerText = data.timestamp;
+    if (data.listeners !== undefined) document.getElementById('rx-count').innerText = data.listeners;
     document.getElementById('freq').innerText = data.freq;
     document.getElementById('mode').innerText = '// ' + data.segment_type;
     document.getElementById('transcript').innerText = data.transcript;
@@ -230,8 +273,31 @@ async function poll() {
       player.src = data.audio_file;
       player.play().catch(() => {});
     }
+  if (data.messages) {
+      const log = document.getElementById('msg-log');
+      log.innerHTML = data.messages.slice().reverse().map(m =>
+        `<div style="margin-bottom:6px;border-bottom:1px dashed #1f5c2e;padding-bottom:4px;">` +
+        `<span style="color:#88cc99;">[${m.time}] &lt;${m.callsign}&gt;</span> ${m.text}</div>`
+      ).join('') || '<div style="color:#558866;">No incoming field transmissions yet...</div>';
+    }
   } catch (e) {}
   setTimeout(poll, 2500);
+}
+
+async function sendReply(e) {
+  e.preventDefault();
+  const callsign = document.getElementById('callsign').value.trim() || 'ANON-LISTENER';
+  const msgInput = document.getElementById('msg-input');
+  const text = msgInput.value.trim();
+  if (!text) return;
+  msgInput.value = '';
+  await fetch('/reply', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({callsign, text})
+  });
+  if (!powered) startRadio();
+  else poll();
 }
 </script>
 </body>
@@ -249,10 +315,20 @@ class RadioHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(HTML_PAGE.encode("utf-8"))
         elif self.path == "/status":
+            client_ip = self.headers.get("CF-Connecting-IP", self.client_address[0])
+            now_ts = time.time()
+            with STATE_LOCK:
+                ACTIVE_CLIENTS[client_ip] = now_ts
+                stale = [ip for ip, t in ACTIVE_CLIENTS.items() if now_ts - t > 10]
+                for ip in stale:
+                    del ACTIVE_CLIENTS[ip]
+                CURRENT_BROADCAST["listeners"] = max(1, len(ACTIVE_CLIENTS))
+                payload = json.dumps(CURRENT_BROADCAST).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(json.dumps(CURRENT_BROADCAST).encode("utf-8"))
+            self.wfile.write(payload)
         elif self.path.startswith("/audio/"):
             fname = os.path.basename(self.path)
             fpath = os.path.join(OUTPUT_DIR, fname)
@@ -267,7 +343,68 @@ class RadioHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def do_POST(self):
+        if self.path == "/reply":
+            length = int(self.headers.get("Content-Length", 0))
+            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+            try:
+                payload = json.loads(raw)
+                callsign = html.escape(str(payload.get("callsign", "ANON"))[:20]) or "ANON"
+                msg_text = html.escape(str(payload.get("text", ""))[:200])
+                client_ip = self.headers.get("CF-Connecting-IP", self.client_address[0])
+                now_ts = time.time()
+                with STATE_LOCK:
+                    if msg_text and (now_ts - LAST_POST.get(client_ip, 0) >= 2.0):
+                        LAST_POST[client_ip] = now_ts
+                        entry = {
+                            "time": datetime.datetime.now().strftime("%H:%M:%S"),
+                            "callsign": callsign,
+                            "text": msg_text
+                        }
+                        MESSAGES.append(entry)
+                        del MESSAGES[:-25]
+                        CURRENT_BROADCAST["messages"] = MESSAGES[-25:]
+                        with open(MSG_FILE, "w", encoding="utf-8") as f:
+                            json.dump(MESSAGES, f, indent=2)
+                        print(f"[RX] <{callsign}> {msg_text}")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+            except Exception:
+                self.send_error(400)
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        if self.path == "/reply":
+            length = int(self.headers.get("Content-Length", 0))
+            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+            try:
+                payload = json.loads(raw)
+                callsign = html.escape(str(payload.get("callsign", "ANON"))[:20]) or "ANON"
+                msg_text = html.escape(str(payload.get("text", ""))[:200])
+                if msg_text:
+                    entry = {
+                        "time": datetime.datetime.now().strftime("%H:%M:%S"),
+                        "callsign": callsign,
+                        "text": msg_text
+                    }
+                    MESSAGES.append(entry)
+                    del MESSAGES[:-25]
+                    CURRENT_BROADCAST["messages"] = MESSAGES[-25:]
+                    print(f"[RX] <{callsign}> {msg_text}")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+            except Exception:
+                self.send_error(400)
+        else:
+            self.send_error(404)
+
 def run_server():
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
     with socketserver.ThreadingTCPServer(("0.0.0.0", PORT), RadioHandler) as httpd:
         print(f"=== A-CIPHER RADIO TUNER LIVE AT http://127.0.0.1:{PORT} ===")
         httpd.serve_forever()

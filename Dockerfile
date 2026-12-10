@@ -1,12 +1,7 @@
-FROM python:3.12-slim
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    flite \
-    && rm -rf /var/lib/apt/lists/*
+FROM python:3.13-slim
 
 WORKDIR /app
-COPY pirate_radio.py .
+COPY . /app
 
-EXPOSE 8765
-CMD ["python3", "pirate_radio.py"]
+ENV PYTHONUNBUFFERED=1
+CMD ["python3", "-u", "pirate_radio.py"]
