@@ -299,6 +299,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .transcript { background:#070a08; border-left:3px solid #33ff66; padding:12px; min-height:70px; font-size:14px; line-height:1.5; margin-bottom:16px; word-break:break-word; }
   button { background:#143d1f; color:#33ff66; border:1px solid #33ff66; padding:12px 20px; font-family:inherit; font-size:14px; cursor:pointer; width:100%; letter-spacing:2px; }
   button:hover { background:#33ff66; color:#0a0c0a; }
+  #mem-bar, #pin-btn, #export-btn, #tx-mode-btn, button[onclick*="pinDrop"], button[onclick*="exportDossier"], button[onclick*="toggleTxMode"] { display: none !important; }
+  .radio { max-width: 580px !important; }
+  .section-hint { font-size: 11px; color: #558866; margin-bottom: 6px; }
 </style>
 </head>
 <body>
@@ -323,7 +326,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <audio id="player"></audio>
 </div>
   <div style="margin-top:18px;border-top:1px solid #1f5c2e;padding-top:14px;">
-    <div style="font-size:12px;color:#88cc99;margin-bottom:8px;letter-spacing:1px;">// INCOMING FIELD TRANSMISSIONS</div>
+    <div style="font-size:12px;color:#88cc99;margin-bottom:8px;letter-spacing:1px;">// 1. LIVE CHAT & FIELD LOG</div>
     <form onsubmit="sendReply(event)" style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
       <input id="callsign" maxlength="20" placeholder="CALLSIGN" style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;width:110px;">
       <input id="msg-input" maxlength="200" placeholder="Transmit reply or decoded key..." style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;flex:1;min-width:160px;">
@@ -334,7 +337,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
   </div>
   <div style="margin-top:14px;border-top:1px solid #1f5c2e;padding-top:12px;">
-    <div style="font-size:12px;color:#88cc99;margin-bottom:6px;letter-spacing:1px;">// QUEUE ENCRYPTED AIRWAVE DEAD-DROP</div>
+    <div style="font-size:12px;color:#88cc99;margin-bottom:6px;letter-spacing:1px;">// 2. BROADCAST A SECRET MESSAGE (NEXT CYCLE)</div>
     <form onsubmit="queueDrop(event)" style="display:flex;gap:6px;flex-wrap:wrap;">
       <select id="drop-kind" style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;">
         <option value="CAESAR">CAESAR</option>
@@ -483,7 +486,7 @@ async function tuneFreq(freq) {
       <option value="xor">HEX -&gt; XOR KEY</option>
     </select>
     <input id="xor-key" type="number" min="0" max="255" value="0" placeholder="XOR 0-255" style="width:90px;background:#050806;color:#33ff66;border:1px solid #267339;padding:6px;font-family:inherit;">
-    <button type="button" onclick="refreshPackets()" style="width:auto;padding:6px 12px;font-size:12px;">REFRESH PKTS</button>
+    <button type="button" onclick="decodeHexString(); refreshPackets();" style="width:auto;padding:6px 12px;font-size:12px;">DECODE / SYNC</button>
   </div>
   <input id="hex-input" type="text" placeholder="Paste hex bytes (e.g. 48 45 4C 4C 4F) or click a packet..." style="width:100%;box-sizing:border-box;background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;margin-bottom:8px;">
   <div id="hex-output" style="background:#050806;border-left:3px solid #33ff66;padding:8px;font-size:13px;min-height:28px;margin-bottom:8px;">Decoded output appears here...</div>
