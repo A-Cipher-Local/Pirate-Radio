@@ -321,6 +321,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     button { min-height: 42px; font-size: 14px !important; }
   }
+  html, body {
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    height: auto !important;
+    min-height: 100dvh !important;
+    display: block !important;
+    padding: 10px 8px 36px 8px !important;
+  }
+  .radio {
+    margin: 0 auto !important;
+    width: 100% !important;
+    max-width: 580px !important;
+  }
 </style>
 <script>
 new MutationObserver(() => {
