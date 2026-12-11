@@ -377,6 +377,16 @@ new MutationObserver(() => {
   });
 }).observe(document.documentElement, { childList: true, subtree: true });
 </script>
+<script>
+setInterval(() => {
+  const hexIn = document.getElementById('hex-input');
+  if (hexIn && hexIn.parentElement) {
+    hexIn.parentElement.style.display = 'block';
+    hexIn.parentElement.style.visibility = 'visible';
+    hexIn.parentElement.style.opacity = '1';
+  }
+}, 250);
+</script>
 </head>
 <body>
 <div class="radio">
