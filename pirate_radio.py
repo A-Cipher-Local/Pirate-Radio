@@ -134,6 +134,32 @@ def generate_morse_wav(filename: str, morse_str: str):
         wf.setframerate(sample_rate)
         wf.writeframes(bytes(frames))
 
+
+WILD_SIGNALS = [
+    "[ANOMALY // 14280 kHz] Unscheduled carrier sweep detected — repeating 3-note harmonic pulse from Sector 09.",
+    "[ROGUE TELEMETRY // 14280 kHz] Atmospheric bounce anomaly: clock drift +4.8 seconds, source bearing 312 deg NW.",
+    "[DEEP-BAND INTERCEPT // 14280 kHz] Ghost echo on upper sideband — unindexed callsign repeating grid coordinates 39.12N 84.63W.",
+    "[SOLAR FLARE BURST // 14280 kHz] Ionospheric whistler sweep recorded — carrier locking onto dormant relay node."
+]
+
+def generate_wild_wav(filename: str, duration: float = 8.0):
+    os.makedirs(os.path.dirname(filename), exist_ok=True)
+    sample_rate = 22050
+    num_samples = int(sample_rate * duration)
+    frames = bytearray()
+    for i in range(num_samples):
+        t = i / sample_rate
+        sweep = 420.0 + 380.0 * math.sin(2.0 * math.pi * 0.45 * t) + 140.0 * math.sin(2.0 * math.pi * 3.2 * t)
+        pulse = 0.65 + 0.35 * math.sin(2.0 * math.pi * 1.5 * t)
+        env = min(1.0, i / 400.0, (num_samples - i) / 400.0)
+        val = int(14000 * env * pulse * math.sin(2.0 * math.pi * sweep * t))
+        frames.extend(val.to_bytes(2, byteorder="little", signed=True))
+    with wave.open(filename, "w") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(frames))
+
 def generate_segment_script():
     now = datetime.datetime.now().strftime("%I:%M %p")
     with STATE_LOCK:
@@ -151,9 +177,13 @@ def generate_segment_script():
             encoded = caesar_shift(clear_msg, shift)
             return "CIPHER_DROP", "7325 kHz CIPHER", f"Priority dead-drop at {now}. Caesar shift plus {shift}. Readout: {encoded}", f"[CAESAR +{shift}] {encoded}"
     mode = random.choices(
-        ["CIPHER_DROP", "NUMBERS_STATION", "MIDNIGHT_REPORT", "STATION_ID", "SYNTH_DRONE", "MORSE_BEACON"],
-        weights=[25, 20, 15, 15, 10, 15]
+        ["CIPHER_DROP", "NUMBERS_STATION", "MIDNIGHT_REPORT", "STATION_ID", "SYNTH_DRONE", "MORSE_BEACON", "WILD_SIGNAL"],
+        weights=[22, 18, 14, 12, 8, 14, 12]
     )[0]
+
+    if mode == "WILD_SIGNAL":
+        msg = random.choice(WILD_SIGNALS)
+        return mode, "14280 kHz ANOMALY", msg, msg
 
     if mode == "MORSE_BEACON":
         clear_msg = random.choice(SECRET_MESSAGES)
@@ -246,6 +276,8 @@ async def broadcast_loop():
 
         if mode == "SYNTH_DRONE":
             generate_drone_wav(raw_wav, duration=9.0)
+        elif mode == "WILD_SIGNAL":
+            generate_wild_wav(raw_wav, duration=8.0)
         elif mode == "MORSE_BEACON":
             generate_morse_wav(raw_wav, display_text.replace("[CW MORSE] ", ""))
         else:
