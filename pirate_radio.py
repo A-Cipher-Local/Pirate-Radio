@@ -1027,7 +1027,7 @@ document.addEventListener('DOMContentLoaded', () => {
       btn.addEventListener('click', (e) => {
         if (e.shiftKey) {
           const curTxt = document.getElementById('freq')?.innerText || '7325 kHz';
-          const matchedFreq = curTxt.includes('4625') ? '4625' : (curTxt.includes('11420') ? '11420' : '7325');
+          const matchedFreq = curTxt.includes('4625') ? '4625' : (curTxt.includes('11420') ? '11420' : (curTxt.includes('5195') ? '5195' : '7325'));
           const updated = loadMem();
           updated[slot] = { freq: matchedFreq, label: slot + ': ' + curTxt.slice(0, 14) };
           saveMem(updated);
@@ -1051,6 +1051,7 @@ FREQ_BANDS = {
     "7325": {"label": "7325 kHz CIPHER", "mode": "cipher", "voice": "kal"},
     "4625": {"label": "4625 kHz BUZZER", "mode": "buzzer", "voice": "rms"},
     "11420": {"label": "11420 kHz BURST", "mode": "burst", "voice": "slt"},
+    "5195": {"label": "5195 kHz CW", "mode": "cw", "voice": "kal"},
 }
 CURRENT_FREQ = "7325"
 
