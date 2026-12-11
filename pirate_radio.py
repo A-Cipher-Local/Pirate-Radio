@@ -303,7 +303,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .radio { max-width: 580px !important; }
   .section-hint { font-size: 11px; color: #558866; margin-bottom: 6px; }
   #freq-bar { display: none !important; }
+  button[id*="export"], button[id*="dossier"], .dossier-btn { display: none !important; }
 </style>
+<script>
+new MutationObserver(() => {
+  document.querySelectorAll('button').forEach(b => {
+    if ((b.innerText || '').includes('EXPORT DOSSIER') || (b.innerText || '').includes('PIN DROP') || (b.innerText || '').includes('TX:')) {
+      b.style.display = 'none';
+    }
+  });
+}).observe(document.documentElement, { childList: true, subtree: true });
+</script>
 </head>
 <body>
 <div class="radio">
