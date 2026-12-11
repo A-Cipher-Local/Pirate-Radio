@@ -21,6 +21,8 @@ PORT = int(os.environ.get("PORT", 8765))
 OUTPUT_DIR = os.path.join(tempfile.gettempdir(), "pirate_radio_stream")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
+CUSTOM_DROPS = []
+
 CURRENT_BROADCAST = {
     "freq": "7325 kHz CIPHER",
     "segment_type": "CARRIER LOCK",
@@ -128,6 +130,20 @@ def generate_morse_wav(filename: str, morse_str: str):
 
 def generate_segment_script():
     now = datetime.datetime.now().strftime("%I:%M %p")
+    with STATE_LOCK:
+        queued = CUSTOM_DROPS.pop(0) if CUSTOM_DROPS else None
+    if queued:
+        clear_msg, kind = queued
+        if kind == "MORSE":
+            morse_out = to_morse(clear_msg)
+            return "MORSE_BEACON", "5195 kHz CW", clear_msg, f"[CW MORSE] {morse_out}"
+        elif kind == "HEX":
+            hex_str = to_hex_spaced(clear_msg)
+            return "CIPHER_DROP", "7325 kHz CIPHER", f"Priority dead-drop at {now}. Bytes: {hex_str}", f"[HEX PACKET] {hex_str}"
+        else:
+            shift = random.randint(3, 13)
+            encoded = caesar_shift(clear_msg, shift)
+            return "CIPHER_DROP", "7325 kHz CIPHER", f"Priority dead-drop at {now}. Caesar shift plus {shift}. Readout: {encoded}", f"[CAESAR +{shift}] {encoded}"
     mode = random.choices(
         ["CIPHER_DROP", "NUMBERS_STATION", "MIDNIGHT_REPORT", "STATION_ID", "SYNTH_DRONE", "MORSE_BEACON"],
         weights=[25, 20, 15, 15, 10, 15]
@@ -301,6 +317,33 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div style="color:#558866;">Power on receiver or transmit to sync log...</div>
     </div>
   </div>
+  <div style="margin-top:14px;border-top:1px solid #1f5c2e;padding-top:12px;">
+    <div style="font-size:12px;color:#88cc99;margin-bottom:6px;letter-spacing:1px;">// QUEUE ENCRYPTED AIRWAVE DEAD-DROP</div>
+    <form onsubmit="queueDrop(event)" style="display:flex;gap:6px;flex-wrap:wrap;">
+      <select id="drop-kind" style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;">
+        <option value="CAESAR">CAESAR</option>
+        <option value="HEX">HEX</option>
+        <option value="MORSE">5195 CW</option>
+      </select>
+      <input id="drop-input" maxlength="120" placeholder="Secret payload for next live broadcast..." style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;flex:1;min-width:160px;">
+      <button type="submit" style="width:auto;padding:8px 14px;cursor:pointer;">BROADCAST</button>
+    </form>
+    <div id="drop-status" style="font-size:11px;color:#558866;margin-top:4px;"></div>
+  </div>
+<script>
+async function queueDrop(e) {
+  e.preventDefault();
+  const inp = document.getElementById('drop-input');
+  const kind = document.getElementById('drop-kind').value;
+  const st = document.getElementById('drop-status');
+  const txt = (inp.value || '').trim();
+  if (!txt) return;
+  rxChirp();
+  await fetch('/drop', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ text: txt, kind }) });
+  inp.value = '';
+  st.textContent = '[QUEUED] Payload scheduled for next carrier cycle (' + kind + ').';
+}
+</script>
 <script>
 let lastSeq = -1;
 let lastMsgSig = '';
@@ -1226,6 +1269,26 @@ class RadioHandler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(f.read())
             else:
                 self.send_error(404)
+        elif self.path == "/drop":
+            length = int(self.headers.get("Content-Length", 0))
+            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
+            try:
+                payload = json.loads(raw)
+                secret = str(payload.get("text", "")).strip()[:120]
+                kind = str(payload.get("kind", "CAESAR")).upper()
+                if kind not in ("CAESAR", "HEX", "MORSE"):
+                    kind = "CAESAR"
+                if secret:
+                    with STATE_LOCK:
+                        if len(CUSTOM_DROPS) < 20:
+                            CUSTOM_DROPS.append((secret, kind))
+                    print(f"[DROP QUEUED] ({kind}) {secret}")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+            except Exception:
+                self.send_error(400)
         else:
             self.send_error(404)
 
@@ -1262,32 +1325,6 @@ class RadioHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def do_POST(self):
-        if self.path == "/reply":
-            length = int(self.headers.get("Content-Length", 0))
-            raw = self.rfile.read(length).decode("utf-8", errors="ignore")
-            try:
-                payload = json.loads(raw)
-                callsign = html.escape(str(payload.get("callsign", "ANON"))[:20]) or "ANON"
-                msg_text = html.escape(str(payload.get("text", ""))[:200])
-                if msg_text:
-                    entry = {
-                        "time": datetime.datetime.now().strftime("%H:%M:%S"),
-                        "callsign": callsign,
-                        "text": msg_text
-                    }
-                    MESSAGES.append(entry)
-                    del MESSAGES[:-25]
-                    CURRENT_BROADCAST["messages"] = MESSAGES[-25:]
-                    print(f"[RX] <{callsign}> {msg_text}")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(b'{"ok":true}')
-            except Exception:
-                self.send_error(400)
-        else:
-            self.send_error(404)
 
 def run_server():
     socketserver.ThreadingTCPServer.allow_reuse_address = True
