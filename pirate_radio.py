@@ -684,6 +684,24 @@ document.addEventListener('DOMContentLoaded', () => {
     if (txEl) {
       const m = txEl.innerText.match(/\[HEX PACKET\]\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2})+)/);
       if (m) autoFillAndCrack(m[1]);
+      const cm = txEl.innerText.match(/\[CAESAR\s*\+(\d+)\]\s*(.+)/);
+      if (cm && window._lastCaesar !== txEl.innerText) {
+        window._lastCaesar = txEl.innerText;
+        const shift = parseInt(cm[1], 10) % 26;
+        const decoded = cm[2].replace(/[A-Za-z]/g, c => {
+          const base = c <= 'Z' ? 65 : 97;
+          return String.fromCharCode(((c.charCodeAt(0) - base - shift + 26) % 26) + base);
+        });
+        const msgLog = document.getElementById('msg-log');
+        if (msgLog) {
+          const now = new Date().toTimeString().slice(0, 8);
+          const entry = document.createElement('div');
+          entry.style.padding = '3px 0';
+          entry.innerHTML = `<span style="color:#88cc99;">[${now}] &lt;AUTO-CRACK:CAESAR-${shift}&gt;</span> ${decoded}`;
+          if (msgLog.innerText.includes('No incoming field transmissions') || msgLog.innerText.includes('Power on receiver')) msgLog.innerHTML = '';
+          msgLog.prepend(entry);
+        }
+      }
     }
     try {
       const r = await fetch('/packets');
