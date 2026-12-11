@@ -323,10 +323,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   <div class="transcript" id="transcript">Click POWER ON RECEIVER to lock onto the cipher stream...</div>
   <button id="btn" onclick="startRadio()">[ POWER ON RECEIVER ]</button>
+  <div id="freq-bar" style="margin:12px 0;display:flex;gap:8px;flex-wrap:wrap;">
+  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('7325')">7325 kHz CIPHER</button>
+  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('4625')">4625 kHz BUZZER</button>
+  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('11420')">11420 kHz BURST</button>
+  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('5195')">5195 kHz CW</button>
+</div>
   <audio id="player"></audio>
 </div>
   <div style="margin-top:18px;border-top:1px solid #1f5c2e;padding-top:14px;">
-    <div style="font-size:12px;color:#88cc99;margin-bottom:8px;letter-spacing:1px;">// 1. LIVE CHAT & FIELD LOG</div>
+    <div style="font-size:12px;color:#88cc99;margin-bottom:8px;letter-spacing:1px;">// 1. LIVE CHAT & FIELD LOG<div class='section-hint'>Type a callsign and message below to chat live with other listeners.</div></div>
     <form onsubmit="sendReply(event)" style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
       <input id="callsign" maxlength="20" placeholder="CALLSIGN" style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;width:110px;">
       <input id="msg-input" maxlength="200" placeholder="Transmit reply or decoded key..." style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;flex:1;min-width:160px;">
@@ -337,7 +343,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
   </div>
   <div style="margin-top:14px;border-top:1px solid #1f5c2e;padding-top:12px;">
-    <div style="font-size:12px;color:#88cc99;margin-bottom:6px;letter-spacing:1px;">// 2. BROADCAST A SECRET MESSAGE (NEXT CYCLE)</div>
+    <div style="font-size:12px;color:#88cc99;margin-bottom:6px;letter-spacing:1px;">// 2. BROADCAST A SECRET MESSAGE<div class='section-hint'>Pick a cipher, type a secret message, and hit BROADCAST to play it on the air in ~14 seconds.</div></div>
     <form onsubmit="queueDrop(event)" style="display:flex;gap:6px;flex-wrap:wrap;">
       <select id="drop-kind" style="background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;">
         <option value="CAESAR">CAESAR</option>
@@ -362,6 +368,16 @@ async function queueDrop(e) {
   inp.value = '';
   st.textContent = '[QUEUED] Payload scheduled for next carrier cycle (' + kind + ').';
 }
+  // Hide extra clutter buttons (MEM, PIN DROP, EXPORT DOSSIER, TX: PLAIN)
+  setInterval(() => {
+    document.querySelectorAll('button, div, span').forEach(el => {
+      const t = (el.innerText || '').trim();
+      if (/^(M[1-4]:|MEM:|\[PIN DROP\]|\[EXPORT DOSSIER|\[TX: PLAIN\])/.test(t) && el.children.length === 0) {
+        if (el.parentElement && el.parentElement.innerText.startsWith('MEM:')) el.parentElement.style.display = 'none';
+        el.style.display = 'none';
+      }
+    });
+  }, 500);
 </script>
 <script>
 let lastSeq = -1;
@@ -432,12 +448,7 @@ async function sendReply(e) {
 }
 </script>
 
-<div id="freq-bar" style="margin:12px 0;display:flex;gap:8px;flex-wrap:wrap;">
-  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('7325')">7325 kHz CIPHER</button>
-  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('4625')">4625 kHz BUZZER</button>
-  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('11420')">11420 kHz BURST</button>
-  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('5195')">5195 kHz CW</button>
-</div>
+
 <script>
 let activeBand = '7325';
 const origPoll = poll;
