@@ -80,12 +80,63 @@ def caesar_shift(text: str, shift: int) -> str:
 def to_hex_spaced(text: str) -> str:
     return " ".join(f"{b:02X}" for b in text.encode("utf-8")[:16])
 
+
+MORSE_CODE = {
+    'A': '.-', 'B': '-...', 'C': '-.-.', 'D': '-..', 'E': '.', 'F': '..-.',
+    'G': '--.', 'H': '....', 'I': '..', 'J': '.---', 'K': '-.-', 'L': '.-..',
+    'M': '--', 'N': '-.', 'O': '---', 'P': '.--.', 'Q': '--.-', 'R': '.-.',
+    'S': '...', 'T': '-', 'U': '..-', 'V': '...-', 'W': '.--', 'X': '-..-',
+    'Y': '-.--', 'Z': '--..', '0': '-----', '1': '.----', '2': '..---',
+    '3': '...--', '4': '....-', '5': '.....', '6': '-....', '7': '--...',
+    '8': '---..', '9': '----.', ' ': '/'
+}
+
+def to_morse(msg: str) -> str:
+    return " ".join(MORSE_CODE.get(ch, "") for ch in msg.upper()[:18] if ch in MORSE_CODE)
+
+def generate_morse_wav(filename: str, morse_str: str):
+    os.makedirs(os.path.dirname(filename), exist_ok=True)
+    sample_rate = 22050
+    dot_sec = 0.075
+    freq = 680.0
+    frames = bytearray()
+    def add_tone(sec, on=True):
+        n = int(sample_rate * sec)
+        for i in range(n):
+            if on:
+                env = min(1.0, i / 80.0, (n - i) / 80.0)
+                val = int(16000 * env * math.sin(2.0 * math.pi * freq * (i / sample_rate)))
+            else:
+                val = 0
+            frames.extend(val.to_bytes(2, byteorder="little", signed=True))
+    for sym in morse_str:
+        if sym == '.':
+            add_tone(dot_sec, True)
+            add_tone(dot_sec, False)
+        elif sym == '-':
+            add_tone(dot_sec * 3, True)
+            add_tone(dot_sec, False)
+        elif sym == ' ':
+            add_tone(dot_sec * 2, False)
+        elif sym == '/':
+            add_tone(dot_sec * 4, False)
+    with wave.open(filename, "w") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(frames))
+
 def generate_segment_script():
     now = datetime.datetime.now().strftime("%I:%M %p")
     mode = random.choices(
-        ["CIPHER_DROP", "NUMBERS_STATION", "MIDNIGHT_REPORT", "STATION_ID", "SYNTH_DRONE"],
-        weights=[30, 20, 20, 15, 15]
+        ["CIPHER_DROP", "NUMBERS_STATION", "MIDNIGHT_REPORT", "STATION_ID", "SYNTH_DRONE", "MORSE_BEACON"],
+        weights=[25, 20, 15, 15, 10, 15]
     )[0]
+
+    if mode == "MORSE_BEACON":
+        clear_msg = random.choice(SECRET_MESSAGES)
+        morse_out = to_morse(clear_msg)
+        return mode, "5195 kHz CW", clear_msg, f"[CW MORSE] {morse_out}"
 
     if mode == "CIPHER_DROP":
         clear_msg = random.choice(SECRET_MESSAGES)
@@ -173,6 +224,8 @@ async def broadcast_loop():
 
         if mode == "SYNTH_DRONE":
             generate_drone_wav(raw_wav, duration=9.0)
+        elif mode == "MORSE_BEACON":
+            generate_morse_wav(raw_wav, display_text.replace("[CW MORSE] ", ""))
         else:
             await synthesize_voice_raw(spoken_text, mode, raw_wav)
 
