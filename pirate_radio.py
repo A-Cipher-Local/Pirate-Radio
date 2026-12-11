@@ -1085,6 +1085,13 @@ def build_band_audio_args(freq_key):
             "-af", "highpass=f=350,lowpass=f=2200",
             "-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3", "pipe:1"
         ]
+    if mode == "cw":
+        expr = "0.12*sin(2*3.14159265*680*t)*(if(lt(mod(t,1.6),0.12),1,0)+if(between(mod(t,1.6),0.24,0.60),1,0)+if(between(mod(t,1.6),0.72,0.84),1,0)+if(between(mod(t,1.6),0.96,1.08),1,0))"
+        return [
+            "-f", "lavfi", "-i", f"aevalsrc={expr}:s=22050:d=20",
+            "-af", "highpass=f=300,lowpass=f=2400",
+            "-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3", "pipe:1"
+        ]
     return voice
 
 
