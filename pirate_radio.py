@@ -415,6 +415,8 @@ setInterval(() => {
   const mHex = tx.match(/\[HEX PACKET\]\s*([0-9A-Fa-f\s]+)/i);
   const mCaesar = tx.match(/\[CAESAR\s*\+(\d+)\]\s*(.+)/i);
   if (mMorse) {
+    const mDec = mMorse[1].trim().split(/\s+/).map(t => _MREV[t] || '').join('');
+    document.querySelectorAll('div, span').forEach(el => { if ((el.innerText||'').startsWith('[AUTO-LOCK') || (el.innerText||'').startsWith('[BUFFER LOCKED')) el.innerText = '[AUTO-LOCK // MORSE] ' + mDec; });
     result = '[MORSE] ' + mMorse[1].trim().split(/\s+/).map(t => _MREV[t] || '').join('');
   } else if (mHex) {
     const bytes = mHex[1].replace(/[^0-9A-Fa-f]/g, '').match(/.{1,2}/g) || [];
