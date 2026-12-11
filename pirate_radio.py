@@ -22,7 +22,12 @@ OUTPUT_DIR = os.path.join(tempfile.gettempdir(), "pirate_radio_stream")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 CUSTOM_DROPS = []
-PACKET_HISTORY = []
+PACKET_HISTORY = [{
+    "ts": datetime.datetime.now().strftime("%H:%M:%S"),
+    "freq": "7325",
+    "snr_db": 18,
+    "hex": "41 2D 43 49 50 48 45 52 20 4F 4E 4C 49 4E 45"
+}]
 
 CURRENT_BROADCAST = {
     "freq": "7325 kHz CIPHER",
@@ -263,6 +268,16 @@ async def broadcast_loop():
             "timestamp": datetime.datetime.now().strftime("%H:%M:%S"),
             "messages": MESSAGES[-25:]
         })
+        if "[HEX PACKET]" in display_text or "[CW MORSE]" in display_text:
+            clean_payload = display_text.replace("[HEX PACKET]", "").replace("[CW MORSE]", "").strip()
+            with STATE_LOCK:
+                PACKET_HISTORY.insert(0, {
+                    "ts": CURRENT_BROADCAST["timestamp"],
+                    "freq": freq.split()[0],
+                    "snr_db": random.randint(12, 24),
+                    "hex": clean_payload
+                })
+                del PACKET_HISTORY[25:]
         print(f"[{CURRENT_BROADCAST['timestamp']}] [{freq}] ({mode}) {display_text}")
         await asyncio.sleep(14)
       except Exception as loop_err:
