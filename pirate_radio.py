@@ -302,6 +302,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   #mem-bar, #pin-btn, #export-btn, #tx-mode-btn, button[onclick*="pinDrop"], button[onclick*="exportDossier"], button[onclick*="toggleTxMode"] { display: none !important; }
   .radio { max-width: 580px !important; }
   .section-hint { font-size: 11px; color: #558866; margin-bottom: 6px; }
+  #freq-bar { display: none !important; }
 </style>
 </head>
 <body>
@@ -321,7 +322,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <canvas id="waterfall-canvas" width="480" height="64" style="width:100%;height:64px;display:block;background:#020403;border:1px solid #143d1f;"></canvas>
   </div>
 
-  <div class="transcript" id="transcript">Click POWER ON RECEIVER to lock onto the cipher stream...</div>
+  <div class="transcript" id="transcript">Press [ POWER ON RECEIVER ] once — auto-tunes all bands, plays live audio, and cracks every cipher automatically.</div>
   <button id="btn" onclick="startRadio()">[ POWER ON RECEIVER ]</button>
   <div id="freq-bar" style="margin:12px 0;display:flex;gap:8px;flex-wrap:wrap;">
   <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('7325')">7325 kHz CIPHER</button>
