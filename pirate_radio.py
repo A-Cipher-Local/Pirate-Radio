@@ -374,6 +374,7 @@ async function sendReply(e) {
   <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('7325')">7325 kHz CIPHER</button>
   <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('4625')">4625 kHz BUZZER</button>
   <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('11420')">11420 kHz BURST</button>
+  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('5195')">5195 kHz CW</button>
 </div>
 <script>
 let activeBand = '7325';
