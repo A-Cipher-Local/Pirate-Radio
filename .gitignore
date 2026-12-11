@@ -1,1 +1,8 @@
 radio.log
+server.log
+tunnel.log
+*.bak.*
+__pycache__/
+000
+200
+Claimed

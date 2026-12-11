@@ -125,6 +125,7 @@ def generate_drone_wav(filename: str, duration: float = 8.0):
     sample_rate = 22050
     num_samples = int(sample_rate * duration)
     base_freq = random.choice([55.0, 61.74, 65.41])
+    os.makedirs(os.path.dirname(filename), exist_ok=True)
     with wave.open(filename, "w") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
@@ -163,7 +164,9 @@ def apply_shortwave_fx(raw_path: str, final_mp3: str):
 async def broadcast_loop():
     seq = 0
     while True:
+      try:
         seq += 1
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
         mode, freq, spoken_text, display_text = generate_segment_script()
         raw_wav = os.path.join(OUTPUT_DIR, f"raw_{seq}.wav")
         final_mp3 = os.path.join(OUTPUT_DIR, f"seg_{seq}.mp3")
@@ -192,8 +195,11 @@ async def broadcast_loop():
         })
         print(f"[{CURRENT_BROADCAST['timestamp']}] [{freq}] ({mode}) {display_text}")
         await asyncio.sleep(14)
+      except Exception as loop_err:
+        print(f"[LOOP RECOVERED] {loop_err}")
+        await asyncio.sleep(2)
 
-HTML_PAGE = """<!DOCTYPE html>
+HTML_PAGE = r"""<!DOCTYPE html>
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -449,7 +455,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function crackHexBytes(hexInput) {
-    const tokens = (hexInput || '').trim().split(/\\s+/).filter(Boolean);
+    const tokens = (hexInput || '').trim().split(/\s+/).filter(Boolean);
     const bytes = [];
     for (const t of tokens) {
       if (/^[0-9a-fA-F]{2}$/.test(t)) bytes.push(parseInt(t, 16));
