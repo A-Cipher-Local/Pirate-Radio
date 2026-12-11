@@ -387,6 +387,23 @@ setInterval(() => {
   }
 }, 250);
 </script>
+<script>
+setInterval(() => {
+  const tx = (document.getElementById('transcript')?.innerText || '').trim();
+  if (!tx || tx === window._lastLiveDecode) return;
+  const morseMatch = tx.match(/\[CW MORSE\]\s*([.\-\/\s]+)/i);
+  const hexMatch = tx.match(/\[HEX PACKET\]\s*([0-9A-Fa-f\s]+)/i);
+  const payload = morseMatch ? morseMatch[1].trim() : (hexMatch ? hexMatch[1].trim() : '');
+  if (payload) {
+    window._lastLiveDecode = tx;
+    const hexIn = document.getElementById('hex-input');
+    if (hexIn) {
+      hexIn.value = payload;
+      if (typeof decodeHexString === 'function') decodeHexString();
+    }
+  }
+}, 400);
+</script>
 </head>
 <body>
 <div class="radio">
