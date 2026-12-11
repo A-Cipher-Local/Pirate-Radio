@@ -404,6 +404,33 @@ setInterval(() => {
   }
 }, 400);
 </script>
+<script>
+const _MREV = {'.-':'A','-...':'B','-.-.':'C','-..':'D','.':'E','..-.':'F','--.':'G','....':'H','..':'I','.---':'J','-.-':'K','.-..':'L','--':'M','-.':'N','---':'O','.--.':'P','--.-':'Q','.-.':'R','...':'S','-':'T','..-':'U','...-':'V','.--':'W','-..-':'X','-.--':'Y','--..':'Z','-----':'0','.----':'1','..---':'2','...--':'3','....-':'4','.....':'5','-....':'6','--...':'7','---..':'8','----.':'9','/':' '};
+setInterval(() => {
+  const tx = (document.getElementById('transcript')?.innerText || '').trim();
+  const outBar = document.getElementById('live-decode-text');
+  if (!tx || !outBar) return;
+  let result = '';
+  const mMorse = tx.match(/\[CW MORSE\]\s*([.\-\/\s]+)/i);
+  const mHex = tx.match(/\[HEX PACKET\]\s*([0-9A-Fa-f\s]+)/i);
+  const mCaesar = tx.match(/\[CAESAR\s*\+(\d+)\]\s*(.+)/i);
+  if (mMorse) {
+    result = '[MORSE] ' + mMorse[1].trim().split(/\s+/).map(t => _MREV[t] || '').join('');
+  } else if (mHex) {
+    const bytes = mHex[1].replace(/[^0-9A-Fa-f]/g, '').match(/.{1,2}/g) || [];
+    result = '[HEX] ' + bytes.map(b => String.fromCharCode(parseInt(b, 16))).join('');
+  } else if (mCaesar) {
+    const s = parseInt(mCaesar[1], 10) % 26;
+    result = '[CAESAR -' + s + '] ' + mCaesar[2].replace(/[A-Za-z]/g, c => {
+      const base = c <= 'Z' ? 65 : 97;
+      return String.fromCharCode(((c.charCodeAt(0) - base - s + 26) % 26) + base);
+    });
+  } else {
+    result = 'CLEAR DISPATCH (NO CIPHER)';
+  }
+  if (outBar.innerText !== result) outBar.innerText = result;
+}, 300);
+</script>
 </head>
 <body>
 <div class="radio">
@@ -422,6 +449,7 @@ setInterval(() => {
     <canvas id="waterfall-canvas" width="480" height="64" style="width:100%;height:64px;display:block;background:#020403;border:1px solid #143d1f;"></canvas>
   </div>
 
+  <div id="live-decode-bar" style="background:#040805;border-left:3px solid #33ff66;padding:6px 10px;margin:8px 0;font-size:12px;color:#88cc99;">// LIVE TRANSLATION: <b id="live-decode-text" style="color:#33ff66;">STANDBY FOR ENCRYPTED SIGNAL...</b></div>
   <div class="transcript" id="transcript">Press [ POWER ON RECEIVER ] once — auto-tunes all bands, plays live audio, and cracks every cipher automatically.</div>
   <button id="btn" onclick="startRadio()">[ POWER ON RECEIVER ]</button>
   <div id="freq-bar" style="margin:12px 0;display:flex;gap:8px;flex-wrap:wrap;">
