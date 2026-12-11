@@ -368,16 +368,22 @@ async function queueDrop(e) {
   inp.value = '';
   st.textContent = '[QUEUED] Payload scheduled for next carrier cycle (' + kind + ').';
 }
-  // Hide extra clutter buttons (MEM, PIN DROP, EXPORT DOSSIER, TX: PLAIN)
+  // Keep UI clean, hide EXPORT DOSSIER, and highlight active frequency button
   setInterval(() => {
     document.querySelectorAll('button, div, span').forEach(el => {
       const t = (el.innerText || '').trim();
-      if (/^(M[1-4]:|MEM:|\[PIN DROP\]|\[EXPORT DOSSIER|\[TX: PLAIN\])/.test(t) && el.children.length === 0) {
+      if (/^(M[1-4]:|MEM:|\[PIN DROP\]|\[EXPORT DOSSIER|\[TX:)/.test(t) && el.children.length === 0) {
         if (el.parentElement && el.parentElement.innerText.startsWith('MEM:')) el.parentElement.style.display = 'none';
         el.style.display = 'none';
       }
+      if (/^(7325|4625|11420|5195) kHz/.test(t) && el.tagName === 'BUTTON') {
+        const isCurrent = t.startsWith(typeof activeBand !== 'undefined' ? activeBand : '7325');
+        el.style.background = isCurrent ? '#1f5c2e' : '#0a0f0b';
+        el.style.color = isCurrent ? '#ffffff' : '#33ff66';
+        el.style.border = isCurrent ? '1px solid #33ff66' : '1px solid #1f5c2e';
+      }
     });
-  }, 500);
+  }, 300);
 </script>
 <script>
 let lastSeq = -1;
@@ -497,7 +503,7 @@ async function tuneFreq(freq) {
       <option value="xor">HEX -&gt; XOR KEY</option>
     </select>
     <input id="xor-key" type="number" min="0" max="255" value="0" placeholder="XOR 0-255" style="width:90px;background:#050806;color:#33ff66;border:1px solid #267339;padding:6px;font-family:inherit;">
-    <button type="button" onclick="decodeHexString(); refreshPackets();" style="width:auto;padding:6px 12px;font-size:12px;">DECODE / SYNC</button>
+    <button type="button" onclick="decodeHexString(); refreshPackets();" style="width:auto;padding:6px 12px;font-size:12px;">DECODE / SYNC</button><button type="button" style="width:auto;padding:8px 12px;cursor:pointer;" onclick="navigator.clipboard?.writeText(document.getElementById('hex-output')?.innerText||'');this.innerText='COPIED!';setTimeout(()=>this.innerText='COPY DECODED',1200);">COPY DECODED</button>
   </div>
   <input id="hex-input" type="text" placeholder="Paste hex bytes (e.g. 48 45 4C 4C 4F) or click a packet..." style="width:100%;box-sizing:border-box;background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;margin-bottom:8px;">
   <div id="hex-output" style="background:#050806;border-left:3px solid #33ff66;padding:8px;font-size:13px;min-height:28px;margin-bottom:8px;">Decoded output appears here...</div>
@@ -871,7 +877,7 @@ document.addEventListener('DOMContentLoaded', () => {
             outBox.innerHTML = `<span style="color:#ff5555;">[SCRAMBLING CARRIER...]</span> <span style="color:#88cc99;">${garbled}</span>`;
           } else {
             clearInterval(scramble);
-            outBox.innerHTML = `<span style="color:#558866;">[PURGED // DEAD-DROP WIPED FROM BUFFER]</span>`;
+            outBox.innerHTML = `<span style="color:#558866;">[BUFFER LOCKED // READY]</span>`;
           }
         }, 70);
       }
