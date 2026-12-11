@@ -212,11 +212,21 @@ HTML_PAGE = """<!DOCTYPE html>
 </head>
 <body>
 <div class="radio">
-  <div class="header"><span>NODE: A-CIPHER-LOCAL // RX: <b id="rx-count">1</b></span><span id="clock">--:--:--</span></div>
+  <div class="header"><span>NODE: A-CIPHER-LOCAL // RX: <b id="rx-count">1</b></span><span style="display:flex;align-items:center;gap:10px;"><span id="cw-lamp" style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:#558866;border:1px solid #1f5c2e;padding:2px 6px;"><span id="cw-dot" style="width:7px;height:7px;border-radius:50%;background:#143d1f;display:inline-block;"></span>CW IDLE</span><span id="clock">--:--:--</span></span></div>
   <div class="dial">
     <div class="freq" id="freq">7325 kHz CIPHER</div>
     <div class="mode" id="mode">STANDBY</div>
   </div>
+  
+  <div id="rf-scope" style="background:#040705;border:1px solid #1f5c2e;padding:8px;margin-bottom:14px;">
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:#88cc99;margin-bottom:6px;letter-spacing:1px;">
+      <span>SIG: <b id="s-meter" style="color:#33ff66;">S9 +12dB</b></span>
+      <span id="drift-readout">DRIFT: +0.00 kHz</span>
+      <span>BW: 2.8 kHz USB</span>
+    </div>
+    <canvas id="waterfall-canvas" width="480" height="64" style="width:100%;height:64px;display:block;background:#020403;border:1px solid #143d1f;"></canvas>
+  </div>
+
   <div class="transcript" id="transcript">Click POWER ON RECEIVER to lock onto the cipher stream...</div>
   <button id="btn" onclick="startRadio()">[ POWER ON RECEIVER ]</button>
   <audio id="player"></audio>
@@ -300,15 +310,801 @@ async function sendReply(e) {
   else poll();
 }
 </script>
+
+<div id="freq-bar" style="margin:12px 0;display:flex;gap:8px;flex-wrap:wrap;">
+  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('7325')">7325 kHz CIPHER</button>
+  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('4625')">4625 kHz BUZZER</button>
+  <button type="button" style="width:auto;flex:1;padding:8px;" onclick="tuneFreq('11420')">11420 kHz BURST</button>
+</div>
+<script>
+let activeBand = '7325';
+const origPoll = poll;
+poll = async function() {
+  if (!powered) return;
+  if (activeBand === '7325') {
+    return origPoll();
+  }
+  try {
+    const res = await fetch('/status?freq=' + encodeURIComponent(activeBand));
+    const data = await res.json();
+    document.getElementById('freq').innerText = data.band || (activeBand + ' kHz');
+    document.getElementById('mode').innerText = '// ' + (data.mode || 'LIVE STREAM').toUpperCase();
+  } catch (e) {}
+  setTimeout(poll, 2500);
+};
+
+async function tuneFreq(freq) {
+  rxChirp();
+  activeBand = freq;
+  const res = await fetch('/tune?freq=' + encodeURIComponent(freq));
+  const data = await res.json();
+  document.getElementById('freq').innerText = data.band;
+  if (!powered) {
+    powered = true;
+    document.getElementById('btn').innerText = '[ RECEIVER LOCKED // SCANNING ]';
+  }
+  if (freq === '7325') {
+    lastSeq = -1;
+    poll();
+  } else {
+    document.getElementById('mode').innerText = freq === '4625' ? '// MARKER TONE' : '// FSK DATA BURST';
+    document.getElementById('transcript').innerText = 'Locked onto ' + data.band + ' live carrier...';
+    player.src = '/stream?freq=' + encodeURIComponent(freq) + '&t=' + Date.now();
+    player.play().catch(() => {});
+  }
+}
+</script>
+
+<div id="hex-decoder" style="margin-top:14px;border-top:1px solid #1f5c2e;padding-top:12px;">
+  <div style="font-size:12px;letter-spacing:1px;margin-bottom:8px;">// LIVE HEX &amp; CIPHER DECODER</div>
+  <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+    <select id="dec-mode" style="background:#050806;color:#33ff66;border:1px solid #267339;padding:6px;font-family:inherit;">
+      <option value="ascii">HEX -&gt; ASCII</option>
+      <option value="rot13">HEX -&gt; ASCII + ROT13</option>
+      <option value="xor">HEX -&gt; XOR KEY</option>
+    </select>
+    <input id="xor-key" type="number" min="0" max="255" value="0" placeholder="XOR 0-255" style="width:90px;background:#050806;color:#33ff66;border:1px solid #267339;padding:6px;font-family:inherit;">
+    <button type="button" onclick="refreshPackets()" style="width:auto;padding:6px 12px;font-size:12px;">REFRESH PKTS</button>
+  </div>
+  <input id="hex-input" type="text" placeholder="Paste hex bytes (e.g. 48 45 4C 4C 4F) or click a packet..." style="width:100%;box-sizing:border-box;background:#050806;color:#33ff66;border:1px solid #267339;padding:8px;font-family:inherit;margin-bottom:8px;">
+  <div id="hex-output" style="background:#050806;border-left:3px solid #33ff66;padding:8px;font-size:13px;min-height:28px;margin-bottom:8px;">Decoded output appears here...</div>
+  <div id="pkt-list" style="max-height:150px;overflow-y:auto;font-size:11px;background:#050806;border:1px solid #1f5c2e;padding:8px;">Loading packets...</div>
+</div>
+<script>
+function rot13Str(s) {
+  return s.replace(/[a-zA-Z]/g, c => {
+    const base = c <= 'Z' ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+  });
+}
+function decodeHexString() {
+  const raw = (document.getElementById('hex-input')?.value || '').trim();
+  const mode = document.getElementById('dec-mode')?.value || 'ascii';
+  const xorVal = parseInt(document.getElementById('xor-key')?.value || '0', 10) & 255;
+  const outEl = document.getElementById('hex-output');
+  if (!outEl) return;
+  const tokens = raw.replace(/0x/gi, '').split(/[^0-9a-fA-F]+/).filter(Boolean);
+  if (!tokens.length) { outEl.textContent = 'Enter hex bytes to decode.'; return; }
+  let bytes = [];
+  for (const t of tokens) {
+    const cleanHex = t.length % 2 === 1 ? '0' + t : t;
+    for (let i = 0; i < cleanHex.length; i += 2) {
+      const val = parseInt(cleanHex.slice(i, i + 2), 16);
+      if (!Number.isNaN(val)) bytes.push(mode === 'xor' ? (val ^ xorVal) : val);
+    }
+  }
+  let text = bytes.map(b => (b >= 32 && b <= 126) || b === 10 || b === 9 ? String.fromCharCode(b) : '.').join('');
+  if (mode === 'rot13') text = rot13Str(text);
+  outEl.textContent = text;
+}
+async function refreshPackets() {
+  try {
+    const r = await fetch('/packets', { cache: 'no-store' });
+    const d = await r.json();
+    const listEl = document.getElementById('pkt-list');
+    if (!listEl) return;
+    const pkts = d.packets || [];
+    if (!pkts.length) { listEl.textContent = 'No packets captured yet.'; return; }
+    listEl.innerHTML = pkts.map(p =>
+      `<div style="padding:4px 0;border-bottom:1px solid #132919;cursor:pointer;" onclick="loadHexPacket('${p.hex.replace(/'/g, '')}')">` +
+      `<b>[${p.ts}]</b> ${p.freq} kHz (${p.snr_db} dB): <span>${p.hex}</span></div>`
+    ).join('');
+    const hexIn = document.getElementById('hex-input');
+    if (hexIn && !hexIn.value.trim() && pkts[0]?.hex) {
+      hexIn.value = pkts[0].hex;
+      decodeHexString();
+    }
+  } catch (e) {}
+}
+function loadHexPacket(hexStr) {
+  const hexIn = document.getElementById('hex-input');
+  if (hexIn) { hexIn.value = hexStr; decodeHexString(); }
+}
+document.addEventListener('DOMContentLoaded', () => {
+  ['hex-input', 'dec-mode', 'xor-key'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', decodeHexString);
+    if (el) el.addEventListener('change', decodeHexString);
+  });
+  refreshPackets();
+  setInterval(refreshPackets, 5000);
+});
+</script>
+
+<script>
+(function() {
+  let lastAutoHex = '';
+
+  function scoreEnglish(str) {
+    if (!str) return -999;
+    let score = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 32) score += 2;
+      else if (c >= 48 && c <= 57 || c === 45 || c === 47 || c === 46) score += 1;
+      else if (c < 32 || c > 126) score -= 10;
+      else score -= 1;
+    }
+    return score / str.length;
+  }
+
+  function crackHexBytes(hexInput) {
+    const tokens = (hexInput || '').trim().split(/\\s+/).filter(Boolean);
+    const bytes = [];
+    for (const t of tokens) {
+      if (/^[0-9a-fA-F]{2}$/.test(t)) bytes.push(parseInt(t, 16));
+    }
+    if (!bytes.length) return null;
+
+    let best = { method: 'RAW ASCII', text: '', score: -999 };
+
+    // 1. Plain ASCII
+    const plain = String.fromCharCode(...bytes);
+    best = { method: 'ASCII', text: plain, score: scoreEnglish(plain) };
+
+    // 2. Single-byte XOR brute force (0x01..0xFF)
+    for (let k = 1; k <= 255; k++) {
+      const xored = String.fromCharCode(...bytes.map(b => b ^ k));
+      const sc = scoreEnglish(xored);
+      if (sc > best.score + 0.15) {
+        best = { method: 'XOR 0x' + k.toString(16).toUpperCase().padStart(2, '0'), text: xored, score: sc };
+      }
+    }
+
+    // 3. ROT-13 check if plain ASCII looks scrambled
+    const rot13 = plain.replace(/[a-zA-Z]/g, ch => {
+      const base = ch <= 'Z' ? 65 : 97;
+      return String.fromCharCode(((ch.charCodeAt(0) - base + 13) % 26) + base);
+    });
+    if (scoreEnglish(rot13) > best.score + 0.15) {
+      best = { method: 'ROT-13', text: rot13, score: scoreEnglish(rot13) };
+    }
+
+    return best;
+  }
+
+  function autoFillAndCrack(hexStr) {
+    const cleanHex = (hexStr || '').trim();
+    if (!cleanHex || cleanHex === lastAutoHex) return;
+    lastAutoHex = cleanHex;
+
+    // Find the hex input/textarea and output element dynamically
+    const inputs = Array.from(document.querySelectorAll('textarea, input[type="text"], input:not([type])'));
+    const hexBox = inputs.find(el => (el.placeholder || '').toLowerCase().includes('hex') || (el.id || '').toLowerCase().includes('hex'));
+    if (hexBox) {
+      hexBox.value = cleanHex;
+      hexBox.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    const res = crackHexBytes(cleanHex);
+    if (!res) return;
+
+    // Update decoder output box if present
+    const allEls = Array.from(document.querySelectorAll('div, pre, p, span'));
+    const outBox = allEls.find(el =>
+      (el.id || '').toLowerCase().includes('decode') ||
+      (el.innerText || '').includes('Decoded output appears here')
+    );
+    if (outBox) {
+      outBox.innerHTML = `<span style="color:#88cc99;">[AUTO-LOCK // ${res.method}]</span> <b style="color:#33ff66;">${res.text}</b>`;
+    }
+
+    // Append cracked drop to incoming field transmissions log
+    const msgLog = document.getElementById('msg-log');
+    if (msgLog) {
+      const now = new Date().toTimeString().slice(0, 8);
+      const entry = document.createElement('div');
+      entry.style.cssText = 'margin-bottom:6px;border-bottom:1px dashed #1f5c2e;padding-bottom:4px;';
+      entry.innerHTML = `<span style="color:#88cc99;">[${now}] &lt;AUTO-CRACK:${res.method}&gt;</span> ${res.text}`;
+      if (msgLog.innerText.includes('No incoming field transmissions') || msgLog.innerText.includes('Power on receiver')) {
+        msgLog.innerHTML = '';
+      }
+      msgLog.prepend(entry);
+    }
+  }
+
+  // Watch the transcript box for [HEX PACKET] drops and poll /packets automatically
+  setInterval(async () => {
+    const txEl = document.getElementById('transcript');
+    if (txEl) {
+      const m = txEl.innerText.match(/\[HEX PACKET\]\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2})+)/);
+      if (m) autoFillAndCrack(m[1]);
+    }
+    try {
+      const r = await fetch('/packets');
+      if (r.ok) {
+        const d = await r.json();
+        if (d.packets && d.packets.length > 0 && d.packets[0].hex) {
+          autoFillAndCrack(d.packets[0].hex);
+        }
+      }
+    } catch (e) {}
+  }, 2000);
+})();
+</script>
+
+
+<script>
+(function() {
+  const canvas = document.getElementById('waterfall-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.fillStyle = '#020403';
+  ctx.fillRect(0, 0, w, h);
+
+  let analyser = null;
+  let freqData = null;
+  const player = document.getElementById('player');
+
+  function initAudioAnalyser() {
+    if (analyser || !player) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const aCtx = new AudioCtx();
+      const srcNode = aCtx.createMediaElementSource(player);
+      analyser = aCtx.createAnalyser();
+      analyser.fftSize = 128;
+      freqData = new Uint8Array(analyser.frequencyBinCount);
+      srcNode.connect(analyser);
+      analyser.connect(aCtx.destination);
+    } catch (e) {}
+  }
+
+  if (player) {
+    player.addEventListener('play', initAudioAnalyser, { once: true });
+  }
+
+  let tick = 0;
+  setInterval(() => {
+    tick++;
+    // Shift waterfall down by 1px
+    const img = ctx.getImageData(0, 0, w, h - 1);
+    ctx.putImageData(img, 0, 1);
+
+    const freqText = (document.getElementById('freq')?.innerText || '').toUpperCase();
+    const isBuzzer = freqText.includes('4625');
+    const isBurst = freqText.includes('11420');
+    const nowSec = performance.now() / 1000;
+
+    if (analyser && freqData) {
+      try { analyser.getByteFrequencyData(freqData); } catch (e) {}
+    }
+
+    let peakEnergy = 0;
+    for (let x = 0; x < w; x++) {
+      const norm = x / w;
+      let val = 10 + Math.random() * 18; // noise floor
+
+      if (isBuzzer) {
+        // Rhythmic marker carrier spike every 1.4s
+        const pulse = (nowSec % 1.4) < 0.35 ? 1 : 0.15;
+        const dist = Math.abs(norm - 0.36);
+        if (dist < 0.03) val += (220 * pulse) * (1 - dist / 0.03);
+      } else if (isBurst) {
+        // Wide FSK telemetry block bursts every 3.0s
+        const burstOn = (nowSec % 3.0) < 1.8;
+        if (burstOn && norm > 0.25 && norm < 0.75) {
+          val += 150 + Math.sin(x * 0.4 + tick) * 55;
+        }
+      } else {
+        // 7325 kHz narrow voice-band carrier
+        const dist = Math.abs(norm - 0.5);
+        if (dist < 0.14) {
+          const bin = freqData ? freqData[Math.floor((dist / 0.14) * (freqData.length - 1))] : (90 + Math.sin(tick * 0.5 + x * 0.1) * 60);
+          val += bin * (1 - dist / 0.14);
+        }
+      }
+
+      if (val > peakEnergy) peakEnergy = val;
+      const g = Math.min(255, Math.floor(val));
+      const r = val > 210 ? Math.floor((val - 210) * 3) : 0;
+      ctx.fillStyle = `rgb(${r},${g},${Math.floor(g * 0.35)})`;
+      ctx.fillRect(x, 0, 1, 1);
+    }
+
+    // Update S-Meter and subtle oscillator drift
+    const sEl = document.getElementById('s-meter');
+    const dEl = document.getElementById('drift-readout');
+    if (sEl) {
+      const db = Math.min(30, Math.max(0, Math.floor((peakEnergy - 60) / 6)));
+      sEl.innerText = peakEnergy > 80 ? `S9 +${db}dB` : 'S5 +0dB';
+    }
+    if (dEl && tick % 8 === 0) {
+      const drift = ((Math.sin(nowSec * 0.3) * 0.04)).toFixed(2);
+      dEl.innerText = `DRIFT: ${drift >= 0 ? '+' : ''}${drift} kHz`;
+    }
+  }, 60);
+})();
+</script>
+
+
+<script>
+(function() {
+  // 1. Outbound DTMF / FSK Uplink Burst on TX submit
+  function playTxBurst(text) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      const dtmfPairs = [, [697, 1336], [697, 1477],
+, [770, 1336], [770, 1477],
+, [852, 1336], [852, 1477],
+        [941, 1336]
+      ];
+      const steps = Math.min(8, Math.max(4, (text || 'TX').length));
+      for (let i = 0; i < steps; i++) {
+        const ch = (text || 'A').charCodeAt(i % (text || 'A').length);
+        const pair = dtmfPairs[ch % dtmfPairs.length];
+        const start = ctx.currentTime + i * 0.085;
+        const stop = start + 0.065;
+        pair.forEach(freq => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.05, start);
+          gain.gain.exponentialRampToValueAtTime(0.001, stop);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(start);
+          osc.stop(stop);
+        });
+      }
+    } catch (e) {}
+  }
+
+  const txForm = document.querySelector('form[onsubmit*="sendReply"]');
+  if (txForm) {
+    txForm.addEventListener('submit', () => {
+      const val = document.getElementById('msg-input')?.value || '';
+      if (val.trim()) playTxBurst(val.trim());
+    }, true);
+  }
+
+  // 2. Burn-After-Reading Self-Destruct Countdown on Auto-Cracked Drops
+  let activeBurnTimer = null;
+  let lastBurnSig = '';
+  const glyphs = '#%&@!$*?01X-=/';
+
+  setInterval(() => {
+    const allEls = Array.from(document.querySelectorAll('div, pre, p, span'));
+    const outBox = allEls.find(el =>
+      (el.id || '').toLowerCase().includes('decode') ||
+      (el.innerText || '').includes('[AUTO-LOCK //')
+    );
+    if (!outBox) return;
+    const txt = outBox.innerText || '';
+    if (!txt.includes('[AUTO-LOCK //') || txt.includes('[BURN IN') || txt.includes('[PURGED')) return;
+    if (txt === lastBurnSig) return;
+    lastBurnSig = txt;
+
+    if (activeBurnTimer) clearInterval(activeBurnTimer);
+    let secs = 15;
+    const baseHtml = outBox.innerHTML;
+    const plainMatch = txt.split(']');
+    const secretText = (plainMatch[1] || txt).trim();
+
+    activeBurnTimer = setInterval(() => {
+      secs--;
+      if (secs > 0) {
+        outBox.innerHTML = `${baseHtml} <span style="color:#ff5555;font-size:11px;margin-left:6px;">[BURN IN ${secs}s]</span>`;
+      } else {
+        clearInterval(activeBurnTimer);
+        activeBurnTimer = null;
+        let frame = 0;
+        const scramble = setInterval(() => {
+          frame++;
+          if (frame < 12) {
+            const garbled = Array.from(secretText).map(c =>
+              c === ' ' ? ' ' : glyphs[Math.floor(Math.random() * glyphs.length)]
+            ).join('');
+            outBox.innerHTML = `<span style="color:#ff5555;">[SCRAMBLING CARRIER...]</span> <span style="color:#88cc99;">${garbled}</span>`;
+          } else {
+            clearInterval(scramble);
+            outBox.innerHTML = `<span style="color:#558866;">[PURGED // DEAD-DROP WIPED FROM BUFFER]</span>`;
+          }
+        }, 70);
+      }
+    }, 1000);
+  }, 800);
+})();
+</script>
+
+
+<script>
+(function() {
+  const MORSE = {
+    A:'.-',B:'-...',C:'-.-.',D:'-..',E:'.',F:'..-.',G:'--.',H:'....',I:'..',
+    J:'.---',K:'-.-',L:'.-..',M:'--',N:'-.',O:'---',P:'.--.',Q:'--.-',R:'.-.',
+    S:'...',T:'-',U:'..-',V:'...-',W:'.--',X:'-..-',Y:'-.--',Z:'--..',
+    '0':'-----','1':'.----','2':'..---','3':'...--','4':'....-','5':'.....',
+    '6':'-....','7':'--...','8':'---..','9':'----.'
+  };
+
+  let cwQueue = [];
+  let cwRunning = false;
+  let lastCwText = '';
+
+  function setLamp(on, charLabel) {
+    const lamp = document.getElementById('cw-lamp');
+    const dot = document.getElementById('cw-dot');
+    if (!lamp || !dot) return;
+    if (on) {
+      lamp.style.color = '#33ff66';
+      lamp.style.borderColor = '#33ff66';
+      dot.style.background = '#33ff66';
+      dot.style.boxShadow = '0 0 8px #33ff66';
+      lamp.lastChild.textContent = 'CW TX: ' + (charLabel || '*');
+    } else {
+      lamp.style.color = '#558866';
+      lamp.style.borderColor = '#1f5c2e';
+      dot.style.background = '#143d1f';
+      dot.style.boxShadow = 'none';
+      if (!cwRunning) lamp.lastChild.textContent = 'CW IDLE';
+    }
+  }
+
+  function beepCw(ms) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(680, ctx.currentTime);
+      gain.gain.setValueAtTime(0.025, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + ms / 1000);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + ms / 1000);
+    } catch (e) {}
+  }
+
+  async function processCwQueue() {
+    if (cwRunning) return;
+    cwRunning = true;
+    const dit = 65;
+    while (cwQueue.length > 0) {
+      const ch = cwQueue.shift();
+      const code = MORSE[ch];
+      if (!code) {
+        await new Promise(r => setTimeout(r, dit * 3));
+        continue;
+      }
+      for (let i = 0; i < code.length; i++) {
+        const dur = code[i] === '-' ? dit * 3 : dit;
+        setLamp(true, ch);
+        beepCw(dur);
+        await new Promise(r => setTimeout(r, dur));
+        setLamp(false, ch);
+        await new Promise(r => setTimeout(r, dit));
+      }
+      await new Promise(r => setTimeout(r, dit * 2));
+    }
+    cwRunning = false;
+    setLamp(false);
+  }
+
+  function enqueueMorse(text) {
+    const clean = (text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim().slice(0, 24);
+    if (!clean || clean === lastCwText) return;
+    lastCwText = clean;
+    cwQueue = clean.split('');
+    processCwQueue();
+  }
+
+  setInterval(() => {
+    if (typeof powered !== 'undefined' && !powered) return;
+    const txEl = document.getElementById('transcript');
+    if (txEl && txEl.innerText && !txEl.innerText.includes('Click POWER ON')) {
+      enqueueMorse(txEl.innerText);
+    }
+  }, 1500);
+})();
+</script>
+
+
+<script>
+(function() {
+  let xorTxEnabled = false;
+  const XOR_KEY = 0x2A;
+
+  // 1. Add Encrypt TX toggle & Vault bar right after the reply form
+  const txForm = document.querySelector('form[onsubmit*="sendReply"]');
+  if (txForm && !document.getElementById('cipher-ops-bar')) {
+    const bar = document.createElement('div');
+    bar.id = 'cipher-ops-bar';
+    bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center;';
+    bar.innerHTML = `
+      <button type="button" id="xor-toggle-btn" style="width:auto;padding:6px 10px;font-size:11px;border-color:#267339;color:#88cc99;">[TX: PLAIN]</button>
+      <button type="button" id="save-drop-btn" style="width:auto;padding:6px 10px;font-size:11px;border-color:#267339;color:#88cc99;">[PIN DROP]</button>
+      <button type="button" id="export-vault-btn" style="width:auto;padding:6px 10px;font-size:11px;border-color:#267339;color:#88cc99;">[EXPORT DOSSIER (<span id="vault-count">0</span>)]</button>
+    `;
+    txForm.parentNode.insertBefore(bar, txForm.nextSibling);
+
+    const toggleBtn = document.getElementById('xor-toggle-btn');
+    toggleBtn.addEventListener('click', () => {
+      xorTxEnabled = !xorTxEnabled;
+      toggleBtn.textContent = xorTxEnabled ? '[TX: XOR-HEX 0x2A]' : '[TX: PLAIN]';
+      toggleBtn.style.color = xorTxEnabled ? '#33ff66' : '#88cc99';
+      toggleBtn.style.borderColor = xorTxEnabled ? '#33ff66' : '#267339';
+    });
+
+    // Intercept form submit in capture phase to XOR-encode msg-input when enabled
+    txForm.addEventListener('submit', () => {
+      if (!xorTxEnabled) return;
+      const msgInput = document.getElementById('msg-input');
+      if (!msgInput || !msgInput.value.trim()) return;
+      const raw = msgInput.value.trim();
+      if (raw.startsWith('[HEX PACKET]')) return;
+      const hexBytes = Array.from(new TextEncoder().encode(raw))
+        .map(b => (b ^ XOR_KEY).toString(16).toUpperCase().padStart(2, '0'))
+        .join(' ');
+      msgInput.value = '[HEX PACKET] ' + hexBytes;
+    }, true);
+
+    // 2. Intercept Vault (localStorage persistence + .txt dossier export)
+    const VAULT_KEY = 'a_cipher_vault_v1';
+    function loadVault() {
+      try { return JSON.parse(localStorage.getItem(VAULT_KEY) || '[]'); } catch (e) { return []; }
+    }
+    function saveVault(items) {
+      localStorage.setItem(VAULT_KEY, JSON.stringify(items.slice(0, 50)));
+      const c = document.getElementById('vault-count');
+      if (c) c.textContent = String(items.length);
+    }
+    saveVault(loadVault());
+
+    document.getElementById('save-drop-btn').addEventListener('click', () => {
+      const freq = document.getElementById('freq')?.innerText || 'UNKNOWN';
+      const tx = document.getElementById('transcript')?.innerText || '';
+      if (!tx) return;
+      const items = loadVault();
+      items.unshift({
+        time: new Date().toISOString(),
+        freq,
+        transcript: tx
+      });
+      saveVault(items);
+      const btn = document.getElementById('save-drop-btn');
+      btn.textContent = '[PINNED OK]';
+      setTimeout(() => { btn.textContent = '[PIN DROP]'; }, 1200);
+    });
+
+    document.getElementById('export-vault-btn').addEventListener('click', () => {
+      const items = loadVault();
+      const lines = [
+        '=== A-CIPHER-LOCAL // INTERCEPT DOSSIER ===',
+        'EXPORTED: ' + new Date().toISOString(),
+        'TOTAL DROPS: ' + items.length,
+        '-------------------------------------------',
+        ...items.map((it, idx) => `#${idx + 1} [${it.time}] (${it.freq})\n${it.transcript}\n`)
+      ];
+      const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'a-cipher-dossier-' + Date.now() + '.txt';
+      a.click();
+    });
+  }
+})();
+</script>
+
+
+<script>
+(function() {
+  const freqBar = document.getElementById('freq-bar');
+  if (!freqBar || document.getElementById('mem-bank-bar')) return;
+
+  const MEM_KEY = 'a_cipher_mem_banks_v1';
+  const defaults = {
+    M1: { freq: '7325', label: 'M1: 7325 CIPHER' },
+    M2: { freq: '4625', label: 'M2: 4625 BUZZER' },
+    M3: { freq: '11420', label: 'M3: 11420 BURST' },
+    M4: { freq: '7325', label: 'M4: GUARD CH' }
+  };
+
+  function loadMem() {
+    try { return Object.assign({}, defaults, JSON.parse(localStorage.getItem(MEM_KEY) || '{}')); }
+    catch (e) { return Object.assign({}, defaults); }
+  }
+  function saveMem(mem) {
+    localStorage.setItem(MEM_KEY, JSON.stringify(mem));
+  }
+
+  const memBar = document.createElement('div');
+  memBar.id = 'mem-bank-bar';
+  memBar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px 0;align-items:center;';
+  freqBar.parentNode.insertBefore(memBar, freqBar.nextSibling);
+
+  function renderMemBar() {
+    const mem = loadMem();
+    memBar.innerHTML = '<span style="font-size:11px;color:#88cc99;letter-spacing:1px;">MEM:</span>';
+    ['M1', 'M2', 'M3', 'M4'].forEach(slot => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.style.cssText = 'width:auto;flex:1;padding:6px 8px;font-size:11px;border-color:#267339;color:#33ff66;';
+      btn.textContent = mem[slot].label;
+      btn.title = 'Click to recall ' + slot + ' | Shift+Click to store current frequency';
+      btn.addEventListener('click', (e) => {
+        if (e.shiftKey) {
+          const curTxt = document.getElementById('freq')?.innerText || '7325 kHz';
+          const matchedFreq = curTxt.includes('4625') ? '4625' : (curTxt.includes('11420') ? '11420' : '7325');
+          const updated = loadMem();
+          updated[slot] = { freq: matchedFreq, label: slot + ': ' + curTxt.slice(0, 14) };
+          saveMem(updated);
+          renderMemBar();
+          return;
+        }
+        if (typeof tuneFreq === 'function') tuneFreq(mem[slot].freq);
+      });
+      memBar.appendChild(btn);
+    });
+  }
+
+  renderMemBar();
+})();
+</script>
+
 </body>
-</html>
-"""
+</html>"""
+
+FREQ_BANDS = {
+    "7325": {"label": "7325 kHz CIPHER", "mode": "cipher", "voice": "kal"},
+    "4625": {"label": "4625 kHz BUZZER", "mode": "buzzer", "voice": "rms"},
+    "11420": {"label": "11420 kHz BURST", "mode": "burst", "voice": "slt"},
+}
+CURRENT_FREQ = "7325"
+
+def parse_freq(path_str):
+    if "?" not in path_str:
+        return CURRENT_FREQ
+    qs = path_str.split("?", 1)[1]
+    for part in qs.split("&"):
+        if part.startswith("freq="):
+            val = part.split("=", 1)[1].strip()
+            if val in FREQ_BANDS:
+                return val
+    return "7325"
+
+
+def build_band_audio_args(freq_key):
+    band = FREQ_BANDS.get(freq_key, FREQ_BANDS["7325"])
+    mode = band["mode"]
+    voice = band["voice"]
+    if mode == "buzzer":
+        expr = "0.14*sin(2*3.14159265*780*t)*if(lt(mod(t,1.4),0.35),1,0)+0.05*sin(2*3.14159265*260*t)*if(lt(mod(t,1.4),0.35),1,0)"
+        return [
+            "-f", "lavfi", "-i", f"aevalsrc={expr}:s=22050:d=20",
+            "-af", "highpass=f=220,lowpass=f=2800",
+            "-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3", "pipe:1"
+        ]
+    if mode == "burst":
+        expr = "0.065*sin(2*3.14159265*(1150+350*sin(2*3.14159265*3.5*t))*t)*if(lt(mod(t,3.0),1.8),1,0.1)"
+        return [
+            "-f", "lavfi", "-i", f"aevalsrc={expr}:s=22050:d=20",
+            "-af", "highpass=f=350,lowpass=f=2200",
+            "-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3", "pipe:1"
+        ]
+    return voice
+
 
 class RadioHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
     def do_GET(self):
+        route = self.path.split("?", 1)[0]
+        if route == "/packets":
+            items = list(PACKET_HISTORY)
+            payload = (json.dumps({"count": len(items), "packets": items}) + "\n").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if route == "/stream":
+            import subprocess
+            f_key = parse_freq(self.path)
+            _src_txt = CURRENT_BROADCAST.get("transcript", "") if "CURRENT_BROADCAST" in globals() else ""
+            record_packet(f_key, _src_txt)
+            f_info = FREQ_BANDS[f_key]
+            audio_spec = build_band_audio_args(f_key)
+            if isinstance(audio_spec, list):
+                cmd = ["ffmpeg", "-nostdin", "-loglevel", "error"] + audio_spec
+            else:
+                msg = f"{f_info['label']} station active. Transmission nominal."
+                cmd = [
+                    "/bin/sh", "-c",
+                    f'flite -t "{msg}" -o /tmp/cipher_band.wav 2>/dev/null && ffmpeg -nostdin -loglevel error -re -i /tmp/cipher_band.wav -c:a libmp3lame -b:a 64k -f mp3 pipe:1 || ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=660:duration=4" -c:a libmp3lame -b:a 64k -f mp3 pipe:1'
+                ]
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            try:
+                while True:
+                    chunk = proc.stdout.read(4096)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                proc.kill()
+                proc.wait()
+            return
+        if route == "/stream":
+            import subprocess
+            f_key = parse_freq(self.path)
+            f_info = FREQ_BANDS[f_key]
+            audio_spec = build_band_audio_args(f_key)
+            if isinstance(audio_spec, list):
+                cmd = ["ffmpeg", "-nostdin", "-loglevel", "error"] + audio_spec
+            else:
+                # Speak a short band callsign via flite + ffmpeg mp3 pipe
+                msg = f"{f_info['label']} station active. Transmission nominal."
+                cmd = [
+                    "/bin/sh", "-c",
+                    f'flite -t "{msg}" -o /tmp/cipher_band.wav 2>/dev/null && ffmpeg -nostdin -loglevel error -re -i /tmp/cipher_band.wav -c:a libmp3lame -b:a 64k -f mp3 pipe:1 || ffmpeg -nostdin -loglevel error -f lavfi -i "sine=frequency=660:duration=4" -c:a libmp3lame -b:a 64k -f mp3 pipe:1'
+                ]
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            try:
+                while True:
+                    chunk = proc.stdout.read(4096)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except Exception:
+                    proc.kill()
+            return
+        if route == "/tune":
+            global CURRENT_FREQ
+            requested = parse_freq(self.path)
+            CURRENT_FREQ = requested
+            band_label = FREQ_BANDS[CURRENT_FREQ]["label"]
+            payload = (json.dumps({"freq": CURRENT_FREQ, "band": band_label}) + "\n").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if self.path.split("?", 1)[0] == "/health":
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
