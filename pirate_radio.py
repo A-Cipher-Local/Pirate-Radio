@@ -22,6 +22,7 @@ OUTPUT_DIR = os.path.join(tempfile.gettempdir(), "pirate_radio_stream")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 CUSTOM_DROPS = []
+PACKET_HISTORY = []
 
 CURRENT_BROADCAST = {
     "freq": "7325 kHz CIPHER",
