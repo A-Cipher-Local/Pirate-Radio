@@ -436,12 +436,28 @@ function rot13Str(s) {
     return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
   });
 }
+const MORSE_REV = {
+  '.-':'A','-...':'B','-.-.':'C','-..':'D','.':'E','..-.':'F',
+  '--.':'G','....':'H','..':'I','.---':'J','-.-':'K','.-..':'L',
+  '--':'M','-.':'N','---':'O','.--.':'P','--.-':'Q','.-.':'R',
+  '...':'S','-':'T','..-':'U','...-':'V','.--':'W','-..-':'X',
+  '-.--':'Y','--..':'Z','-----':'0','.----':'1','..---':'2',
+  '...--':'3','....-':'4','.....':'5','-....':'6','--...':'7',
+  '---..':'8','----.':'9','/':' '
+};
+function decodeMorseStr(s) {
+  return s.replace(/\[CW MORSE\]/gi, '').trim().split(/\s+/).map(t => MORSE_REV[t] || '').join('');
+}
 function decodeHexString() {
   const raw = (document.getElementById('hex-input')?.value || '').trim();
   const mode = document.getElementById('dec-mode')?.value || 'ascii';
   const xorVal = parseInt(document.getElementById('xor-key')?.value || '0', 10) & 255;
   const outEl = document.getElementById('hex-output');
   if (!outEl) return;
+  if (/^[.\-\/\s]+$/.test(raw.replace(/\[CW MORSE\]/gi, '').trim()) && raw.includes('.')) {
+    outEl.textContent = '[CW DECODED] ' + decodeMorseStr(raw);
+    return;
+  }
   const tokens = raw.replace(/0x/gi, '').split(/[^0-9a-fA-F]+/).filter(Boolean);
   if (!tokens.length) { outEl.textContent = 'Enter hex bytes to decode.'; return; }
   let bytes = [];
