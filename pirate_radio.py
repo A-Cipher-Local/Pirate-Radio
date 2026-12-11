@@ -304,6 +304,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .section-hint { font-size: 11px; color: #558866; margin-bottom: 6px; }
   #freq-bar { display: none !important; }
   button[id*="export"], button[id*="dossier"], .dossier-btn { display: none !important; }
+  * { box-sizing: border-box; max-width: 100%; }
+  html, body { overflow-x: hidden; width: 100%; padding: 8px !important; }
+  .radio { padding: 14px !important; width: 100% !important; max-width: 100% !important; }
+  .header, #rf-scope > div:first-child { flex-wrap: wrap; gap: 6px; font-size: 11px !important; }
+  .transcript, #msg-log, #pkt-list, #hex-output { word-break: break-word; overflow-wrap: anywhere; }
+  @media (max-width: 600px) {
+    .freq { font-size: 22px !important; letter-spacing: 1px !important; }
+    .dial { padding: 10px !important; }
+    form { flex-direction: column !important; align-items: stretch !important; }
+    form input, form select, form button, #callsign, #msg-input, #drop-kind, #drop-input, #hex-input, #dec-mode, #xor-key {
+      width: 100% !important;
+      min-width: 0 !important;
+      font-size: 16px !important;
+      padding: 10px !important;
+    }
+    button { min-height: 42px; font-size: 14px !important; }
+  }
 </style>
 <script>
 new MutationObserver(() => {
